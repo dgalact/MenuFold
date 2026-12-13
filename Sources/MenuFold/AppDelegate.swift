@@ -19,9 +19,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// macOS 27 выкидывает из раскладки элемент длиной от половины ширины экрана
     /// (раньше система просто обрезала длину), поэтому берём 45% самого узкого экрана.
-    private static var collapsedLength: CGFloat {
-        let narrowest = NSScreen.screens.map(\.frame.width).min() ?? 1440
+    /// nil, если экранов сейчас нет (сон, закрытая крышка) — тогда длину не трогаем.
+    private static var collapsedLength: CGFloat? {
+        guard let narrowest = NSScreen.screens.map(\.frame.width).filter({ $0 > 0 }).min() else { return nil }
         return (narrowest * 0.45).rounded(.down)
+    }
+
+    private enum ItemOrder {
+        case separatorLeft
+        case separatorRight
+        /// Окна элементов ещё не разложены (накладываются) или недоступны.
+        case unknown
     }
     private static let expandedLength: CGFloat = 14
     private static let autoHideChoices: [(titleKey: String, seconds: Int)] = [
@@ -33,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var isCollapsed = false
     private var autoHideTask: Task<Void, Never>?
     private var menuIsOpen = false
+    private var isShowingAlert = false
 
     private var autoHideSeconds: Int {
         get { UserDefaults.standard.object(forKey: Keys.autoHideSeconds) as? Int ?? 10 }
@@ -40,6 +49,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Вторая копия (например, из build/) мешала бы первой: общие настройки и позиции.
+        if let bundleID = Bundle.main.bundleIdentifier,
+           NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+               .contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
+            log.notice("another MenuFold is already running, quitting")
+            NSApp.terminate(nil)
+            return
+        }
+
         // Порядок важен: элемент, созданный позже, встаёт левее. Разделитель — левее стрелки.
         toggleItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         toggleItem.autosaveName = "MenuFoldToggle"
@@ -66,20 +84,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.isCollapsed else { return }
-                self.separatorItem.length = Self.collapsedLength
+                guard let self, self.isCollapsed, let length = Self.collapsedLength else { return }
+                self.separatorItem.length = length
             }
         }
 
         if !UserDefaults.standard.bool(forKey: Keys.didShowIntro) {
             UserDefaults.standard.set(true, forKey: Keys.didShowIntro)
-            showHelp()
+            // Не блокируем запуск модальным окном.
+            Task { @MainActor in self.showHelp() }
         } else {
-            // Даём строке меню разложить элементы, затем прячем значки.
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(800))
-                self.collapse(userInitiated: false)
-            }
+            scheduleStartupCollapse()
         }
     }
 
@@ -124,45 +139,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         scheduleAutoHide()
     }
 
+    /// При запуске macOS 27 раскладывает элементы не сразу: до этого их окна накладываются
+    /// и порядок не определить. Ждём реальных позиций (до 5 с) и только потом прячем.
+    private func scheduleStartupCollapse() {
+        autoHideTask?.cancel()
+        autoHideTask = Task { @MainActor [weak self] in
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self, !Task.isCancelled else { return }
+                if self.itemOrder() != .unknown { break }
+            }
+            guard let self, !Task.isCancelled else { return }
+            if self.menuIsOpen || NSEvent.modifierFlags.contains(.command) {
+                self.scheduleAutoHide()
+            } else {
+                self.collapse(userInitiated: false)
+            }
+        }
+    }
+
     private func collapse(userInitiated: Bool) {
-        guard !isCollapsed else { return }
-        guard separatorIsLeftOfToggle() else {
+        guard !isCollapsed, let length = Self.collapsedLength else { return }
+        switch itemOrder() {
+        case .separatorLeft:
+            break
+        case .separatorRight:
             if userInitiated { showWrongOrderAlert() }
             return
+        case .unknown:
+            // Автоматически прятать вслепую нельзя: если черта правее стрелки,
+            // стрелка уйдёт за край. По щелчку пользователя элементы уже разложены.
+            guard userInitiated else {
+                log.notice("item order unknown, automatic hide skipped")
+                return
+            }
         }
         autoHideTask?.cancel()
         autoHideTask = nil
         isCollapsed = true
         separatorItem.button?.image = nil
-        separatorItem.length = Self.collapsedLength
+        separatorItem.length = length
         updateToggleImage()
     }
 
     /// Если разделитель оказался правее стрелки, растягивать его нельзя:
     /// он вытолкнет за экран саму стрелку, и вернуть значки будет нечем.
     ///
-    /// Сначала смотрим позиции, которые macOS сохраняет после перетаскивания с Cmd
-    /// (расстояние от правого края: больше — значит левее). Если их нет, сравниваем
-    /// окна кнопок, но в macOS 27 они бывают условными и накладываются — тогда
-    /// считаем порядок исходным (разделитель создаётся левее стрелки).
-    private func separatorIsLeftOfToggle() -> Bool {
+    /// Главный источник — реальные окна кнопок. В macOS 27 сразу после запуска
+    /// они условные и накладываются; тогда пробуем позиции, которые macOS
+    /// сохраняет после перетаскивания с Cmd (больше — значит левее), и только
+    /// если сохранены обе.
+    private func itemOrder() -> ItemOrder {
+        if let separatorFrame = separatorItem.button?.window?.frame,
+           let toggleFrame = toggleItem.button?.window?.frame,
+           separatorFrame.width > 0, toggleFrame.width > 0,
+           !separatorFrame.intersects(toggleFrame) {
+            log.debug("separator=\(NSStringFromRect(separatorFrame), privacy: .public) toggle=\(NSStringFromRect(toggleFrame), privacy: .public)")
+            return separatorFrame.maxX <= toggleFrame.minX + 1 ? .separatorLeft : .separatorRight
+        }
         let defaults = UserDefaults.standard
         let prefix = "NSStatusItem Preferred Position "
         if let separatorPos = defaults.object(forKey: prefix + "MenuFoldSeparator") as? Double,
            let togglePos = defaults.object(forKey: prefix + "MenuFoldToggle") as? Double {
             log.debug("saved positions: separator=\(separatorPos) toggle=\(togglePos)")
-            return separatorPos > togglePos
+            return separatorPos > togglePos ? .separatorLeft : .separatorRight
         }
-        guard
-            let separatorFrame = separatorItem.button?.window?.frame,
-            let toggleFrame = toggleItem.button?.window?.frame,
-            !separatorFrame.intersects(toggleFrame)
-        else {
-            log.debug("order unknown, assuming default")
-            return true
-        }
-        log.debug("separator=\(NSStringFromRect(separatorFrame), privacy: .public) toggle=\(NSStringFromRect(toggleFrame), privacy: .public)")
-        return separatorFrame.maxX <= toggleFrame.minX + 1
+        return .unknown
     }
 
     private func scheduleAutoHide() {
@@ -228,7 +270,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let login = NSMenuItem(title: L10n.string("launch_at_login"), action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
         login.target = self
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        switch SMAppService.mainApp.status {
+        case .enabled: login.state = .on
+        case .requiresApproval: login.state = .mixed
+        default: login.state = .off
+        }
         menu.addItem(login)
 
         let language = NSMenuItem(title: L10n.string("language"), action: nil, keyEquivalent: "")
@@ -253,10 +299,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) { menuIsOpen = true }
-    func menuDidClose(_ menu: NSMenu) { menuIsOpen = false }
+    func menuDidClose(_ menu: NSMenu) {
+        menuIsOpen = false
+        toggleItem.menu = nil
+    }
 
+    // Действия меню выполняются внутри performClick; всё, что может показать окно,
+    // откладываем, чтобы меню успело отвязаться от стрелки.
     @objc private func menuToggle() {
-        isCollapsed ? expand() : collapse(userInitiated: true)
+        Task { @MainActor in
+            self.isCollapsed ? self.expand() : self.collapse(userInitiated: true)
+        }
     }
 
     @objc private func setAutoHide(_ sender: NSMenuItem) {
@@ -272,18 +325,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func toggleLaunchAtLogin() {
-        do {
-            if SMAppService.mainApp.status == .enabled {
-                try SMAppService.mainApp.unregister()
-            } else {
-                try SMAppService.mainApp.register()
+        Task { @MainActor in
+            let service = SMAppService.mainApp
+            do {
+                switch service.status {
+                case .enabled:
+                    try service.unregister()
+                case .requiresApproval:
+                    // Автозапуск ждёт подтверждения в Системных настройках → Объекты входа.
+                    SMAppService.openSystemSettingsLoginItems()
+                default:
+                    try service.register()
+                    if service.status == .requiresApproval {
+                        SMAppService.openSystemSettingsLoginItems()
+                    }
+                }
+            } catch {
+                self.showAlert(title: L10n.string("login_error_title"), text: error.localizedDescription)
             }
-        } catch {
-            showAlert(title: L10n.string("login_error_title"), text: error.localizedDescription)
         }
     }
 
-    @objc private func menuHelp() { showHelp() }
+    @objc private func menuHelp() {
+        Task { @MainActor in self.showHelp() }
+    }
 
     // MARK: - Окна
 
@@ -305,6 +370,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func showAlert(title: String, text: String) {
+        guard !isShowingAlert else { return }
+        isShowingAlert = true
+        defer { isShowingAlert = false }
         NSApp.activate()
         let alert = NSAlert()
         alert.messageText = title

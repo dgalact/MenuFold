@@ -19,8 +19,15 @@ enum AppLanguage: String, CaseIterable {
         case .english, .russian:
             return rawValue
         case .system:
-            let preferred = Locale.preferredLanguages.first?.lowercased() ?? "en"
-            return preferred.hasPrefix("ru") ? "ru" : "en"
+            // Первый поддерживаемый язык из списка системы, иначе английский.
+            for identifier in Locale.preferredLanguages {
+                switch Locale.Language(identifier: identifier).languageCode?.identifier {
+                case "ru": return "ru"
+                case "en": return "en"
+                default: continue
+                }
+            }
+            return "en"
         }
     }
 

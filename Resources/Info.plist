@@ -10,6 +10,11 @@
 	<string>MenuFold</string>
 	<key>CFBundleIdentifier</key>
 	<string>org.menufold.mac</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>ru</string>
+	</array>
 	<key>CFBundleName</key>
 	<string>MenuFold</string>
 	<key>CFBundlePackageType</key>
