@@ -1,3 +1,5 @@
+<p align="center"><img src="Resources/MenuFoldIcon.png" width="128" alt="MenuFold icon"></p>
+
 # MenuFold
 
 Маленькая программа для строки меню macOS: прячет значки, которые не нужно видеть постоянно.

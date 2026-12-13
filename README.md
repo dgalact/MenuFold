@@ -1,3 +1,5 @@
+<p align="center"><img src="Resources/MenuFoldIcon.png" width="128" alt="MenuFold icon"></p>
+
 # MenuFold
 
 A tiny macOS menu bar app that hides menu bar icons you don't need to see all the time.

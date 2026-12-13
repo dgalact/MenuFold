@@ -8,6 +8,8 @@
 	<string>MenuFold</string>
 	<key>CFBundleExecutable</key>
 	<string>MenuFold</string>
+	<key>CFBundleIconFile</key>
+	<string>MenuFoldIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>org.menufold.mac</string>
 	<key>CFBundleLocalizations</key>

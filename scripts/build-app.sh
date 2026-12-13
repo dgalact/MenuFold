@@ -13,6 +13,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/MenuFold"
 cp "$root/Resources/Info.plist" "$app/Contents/Info.plist"
+cp "$root/Resources/MenuFoldIcon.icns" "$app/Contents/Resources/MenuFoldIcon.icns"
 codesign --force --sign "${MENUFOLD_SIGN_IDENTITY:--}" -- "$app"
 echo "Built: $app"
 
