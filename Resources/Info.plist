@@ -3,14 +3,14 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>ru</string>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>MenuFold</string>
 	<key>CFBundleExecutable</key>
 	<string>MenuFold</string>
 	<key>CFBundleIdentifier</key>
 	<string>org.menufold.mac</string>
 	<key>CFBundleName</key>
-	<string>MenuFold</string>
-	<key>CFBundleDisplayName</key>
 	<string>MenuFold</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>

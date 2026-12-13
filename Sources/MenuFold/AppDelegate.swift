@@ -24,8 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return (narrowest * 0.45).rounded(.down)
     }
     private static let expandedLength: CGFloat = 14
-    private static let autoHideChoices: [(title: String, seconds: Int)] = [
-        ("Выключено", 0), ("5 секунд", 5), ("10 секунд", 10), ("30 секунд", 30), ("1 минута", 60),
+    private static let autoHideChoices: [(titleKey: String, seconds: Int)] = [
+        ("auto_hide_off", 0), ("auto_hide_5", 5), ("auto_hide_10", 10), ("auto_hide_30", 30), ("auto_hide_60", 60),
     ]
 
     private var toggleItem: NSStatusItem!
@@ -48,7 +48,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.target = self
             button.action = #selector(toggleClicked(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            button.toolTip = "MenuFold: щелчок — скрыть/показать значки, правый щелчок — меню"
         }
 
         separatorItem = NSStatusBar.system.statusItem(withLength: Self.expandedLength)
@@ -56,12 +55,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         separatorItem.behavior = []
         if let button = separatorItem.button {
             button.image = Self.separatorImage()
-            button.toolTip = "MenuFold: значки левее этой черты прячутся (перетаскивание с Cmd)"
             button.target = self
             button.action = #selector(separatorClicked(_:))
         }
 
         updateToggleImage()
+        updateToolTips()
 
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -184,9 +183,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateToggleImage() {
         let name = isCollapsed ? "chevron.left" : "chevron.right"
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: isCollapsed ? "Показать значки" : "Скрыть значки")
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: L10n.string(isCollapsed ? "show_icons" : "hide_icons"))
         image?.isTemplate = true
         toggleItem.button?.image = image
+    }
+
+    private func updateToolTips() {
+        toggleItem.button?.toolTip = L10n.string("tooltip_toggle")
+        separatorItem.button?.toolTip = L10n.string("tooltip_separator")
     }
 
     private static func separatorImage() -> NSImage {
@@ -206,14 +210,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
 
-        let toggleTitle = isCollapsed ? "Показать значки" : "Скрыть значки"
+        let toggleTitle = L10n.string(isCollapsed ? "show_icons" : "hide_icons")
         menu.addItem(withTitle: toggleTitle, action: #selector(menuToggle), keyEquivalent: "").target = self
         menu.addItem(.separator())
 
-        let autoHide = NSMenuItem(title: "Автоскрытие", action: nil, keyEquivalent: "")
+        let autoHide = NSMenuItem(title: L10n.string("auto_hide"), action: nil, keyEquivalent: "")
         let submenu = NSMenu()
         for choice in Self.autoHideChoices {
-            let item = NSMenuItem(title: choice.title, action: #selector(setAutoHide(_:)), keyEquivalent: "")
+            let item = NSMenuItem(title: L10n.string(choice.titleKey), action: #selector(setAutoHide(_:)), keyEquivalent: "")
             item.target = self
             item.tag = choice.seconds
             item.state = choice.seconds == autoHideSeconds ? .on : .off
@@ -222,14 +226,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         autoHide.submenu = submenu
         menu.addItem(autoHide)
 
-        let login = NSMenuItem(title: "Запускать при входе", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+        let login = NSMenuItem(title: L10n.string("launch_at_login"), action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
         login.target = self
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
 
-        menu.addItem(withTitle: "Как пользоваться…", action: #selector(menuHelp), keyEquivalent: "").target = self
+        let language = NSMenuItem(title: L10n.string("language"), action: nil, keyEquivalent: "")
+        let languageMenu = NSMenu()
+        for lang in AppLanguage.allCases {
+            let item = NSMenuItem(title: lang.menuTitle, action: #selector(setLanguage(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = lang.rawValue
+            item.state = lang == AppLanguage.current ? .on : .off
+            languageMenu.addItem(item)
+        }
+        language.submenu = languageMenu
+        menu.addItem(language)
+
+        menu.addItem(withTitle: L10n.string("help"), action: #selector(menuHelp), keyEquivalent: "").target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Выйти из MenuFold", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: L10n.string("quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         toggleItem.menu = menu
         toggleItem.button?.performClick(nil)
@@ -248,6 +264,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !isCollapsed { scheduleAutoHide() }
     }
 
+    @objc private func setLanguage(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let lang = AppLanguage(rawValue: raw) else { return }
+        AppLanguage.current = lang
+        updateToolTips()
+        updateToggleImage()
+    }
+
     @objc private func toggleLaunchAtLogin() {
         do {
             if SMAppService.mainApp.status == .enabled {
@@ -256,7 +279,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 try SMAppService.mainApp.register()
             }
         } catch {
-            showAlert(title: "Не удалось изменить автозапуск", text: error.localizedDescription)
+            showAlert(title: L10n.string("login_error_title"), text: error.localizedDescription)
         }
     }
 
@@ -269,26 +292,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         autoHideTask?.cancel()
         showAlert(
             title: "MenuFold",
-            text: """
-            В строке меню появились стрелка и тонкая черта левее неё.
-
-            1. Зажми Cmd и перетащи значки, которые нужно прятать, левее черты. \
-            Значки, которые должны быть видны всегда, оставь правее черты.
-            2. Щелчок по стрелке прячет и показывает значки. Щелчок по черте тоже прячет.
-            3. Правый щелчок по стрелке — меню: автоскрытие, автозапуск, выход.
-
-            Черта должна стоять левее стрелки, иначе скрытие не включится. \
-            Значки Пункта управления (часы, батарея, Wi-Fi) этим способом не прячутся. \
-            При выходе из MenuFold все значки возвращаются.
-            """
+            text: L10n.string("help_text")
         )
         scheduleAutoHide()
     }
 
     private func showWrongOrderAlert() {
         showAlert(
-            title: "Черта стоит правее стрелки",
-            text: "Зажми Cmd и перетащи черту MenuFold левее стрелки, затем повтори. Иначе стрелка уйдёт за край экрана вместе со значками."
+            title: L10n.string("wrong_order_title"),
+            text: L10n.string("wrong_order_text")
         )
     }
 
@@ -297,7 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = text
-        alert.addButton(withTitle: "Понятно")
+        alert.addButton(withTitle: L10n.string("ok"))
         alert.runModal()
     }
 }
