@@ -25,6 +25,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return (narrowest * 0.45).rounded(.down)
     }
 
+    /// На экране шире этого одной черты длиной меньше половины экрана не хватает:
+    /// при коротком меню программы значки просто сдвигаются влево. Нужна вторая черта.
+    private static let wideScreenWidth: CGFloat = 2000
+
+    private static var needsExtraSeparator: Bool {
+        (NSScreen.screens.map(\.frame.width).max() ?? 0) >= wideScreenWidth
+    }
+
     private enum ItemOrder {
         case separatorLeft
         case separatorRight
@@ -38,6 +46,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var toggleItem: NSStatusItem!
     private var separatorItem: NSStatusItem!
+    /// Вторая черта для широких экранов. Новый элемент macOS ставит у левого края,
+    /// поэтому на место её один раз перетаскивает пользователь.
+    private var extraSeparatorItem: NSStatusItem?
+    /// Вторая черта, если она сейчас нужна (показана).
+    private var activeExtraSeparator: NSStatusItem? {
+        extraSeparatorItem?.isVisible == true ? extraSeparatorItem : nil
+    }
     private var isCollapsed = false
     private var autoHideTask: Task<Void, Never>?
     private var menuIsOpen = false
@@ -77,6 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.action = #selector(separatorClicked(_:))
         }
 
+        updateExtraSeparator()
         updateToggleImage()
         updateToolTips()
 
@@ -84,8 +100,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.isCollapsed, let length = Self.collapsedLength else { return }
-                self.separatorItem.length = length
+                guard let self else { return }
+                if self.isCollapsed {
+                    // Набор экранов сменился: проще показать значки и спрятать заново.
+                    self.expand()
+                }
+                self.updateExtraSeparator()
             }
         }
 
@@ -108,6 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         // При выходе возвращаем значки на место.
         separatorItem?.length = Self.expandedLength
+        extraSeparatorItem?.length = Self.expandedLength
     }
 
     // MARK: - Скрытие и показ
@@ -135,6 +156,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         isCollapsed = false
         separatorItem.length = Self.expandedLength
         separatorItem.button?.image = Self.separatorImage()
+        extraSeparatorItem?.length = Self.expandedLength
+        extraSeparatorItem?.button?.image = Self.separatorImage()
         updateToggleImage()
         scheduleAutoHide()
     }
@@ -176,10 +199,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         autoHideTask?.cancel()
         autoHideTask = nil
+        let extraPlaced = extraSeparatorIsPlaced()
         isCollapsed = true
         separatorItem.button?.image = nil
         separatorItem.length = length
+        if let extra = activeExtraSeparator, extraPlaced {
+            extra.button?.image = nil
+            extra.length = length
+        }
         updateToggleImage()
+        if activeExtraSeparator != nil, !extraPlaced, userInitiated {
+            showAlert(title: L10n.string("extra_separator_title"), text: L10n.string("extra_separator_text"))
+        }
+    }
+
+    /// Создаёт или убирает вторую черту по ширине экранов. Убираем через isVisible,
+    /// чтобы macOS запомнила место, куда её поставили.
+    private func updateExtraSeparator() {
+        if Self.needsExtraSeparator {
+            if extraSeparatorItem == nil {
+                let item = NSStatusBar.system.statusItem(withLength: Self.expandedLength)
+                item.autosaveName = "MenuFoldSeparator2"
+                item.behavior = []
+                if let button = item.button {
+                    button.image = Self.separatorImage()
+                    button.target = self
+                    button.action = #selector(separatorClicked(_:))
+                    button.toolTip = L10n.string("tooltip_extra_separator")
+                }
+                extraSeparatorItem = item
+            }
+            extraSeparatorItem?.isVisible = true
+        } else {
+            extraSeparatorItem?.length = Self.expandedLength
+            extraSeparatorItem?.isVisible = false
+        }
+    }
+
+    /// Вторая черта стоит вплотную левее первой. Иначе растягивать её нельзя:
+    /// справа от первой черты она сдвинула бы видимые значки, а у левого края
+    /// просто ничего бы не дала.
+    private func extraSeparatorIsPlaced() -> Bool {
+        guard let extraFrame = activeExtraSeparator?.button?.window?.frame,
+              let separatorFrame = separatorItem.button?.window?.frame,
+              extraFrame.width > 0, separatorFrame.width > 0 else { return false }
+        let gap = separatorFrame.minX - extraFrame.maxX
+        log.debug("extra=\(NSStringFromRect(extraFrame), privacy: .public) separator=\(NSStringFromRect(separatorFrame), privacy: .public)")
+        return gap >= -1 && gap <= 4
     }
 
     /// Если разделитель оказался правее стрелки, растягивать его нельзя:
@@ -233,6 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateToolTips() {
         toggleItem.button?.toolTip = L10n.string("tooltip_toggle")
         separatorItem.button?.toolTip = L10n.string("tooltip_separator")
+        extraSeparatorItem?.button?.toolTip = L10n.string("tooltip_extra_separator")
     }
 
     private static func separatorImage() -> NSImage {

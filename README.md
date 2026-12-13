@@ -16,6 +16,10 @@ Hold **Cmd** and drag the icons you want to hide to the **left of the divider**.
 Clicking the arrow stretches the divider to 45% of the narrowest screen width,
 pushing those icons off the menu bar. Clicking it again brings them back.
 
+On a screen 2000 points wide or more, one divider is not enough, so MenuFold adds a
+second one. macOS places it at the far left: Cmd-drag it once right next to the left of
+the first divider. Until it is there, MenuFold reminds you when you hide the icons.
+
 - Left click on the arrow: hide / show.
 - Click on the divider: hide.
 - Right click (or Ctrl/Option click) on the arrow: auto-hide delay, launch at login, language, help, quit.

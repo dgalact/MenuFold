@@ -100,6 +100,18 @@ enum L10n {
             При выходе из MenuFold все значки возвращаются.
             """,
         ],
+        "tooltip_extra_separator": [
+            "en": "MenuFold: second divider for wide screens. Cmd-drag it right next to the left of the first divider",
+            "ru": "MenuFold: вторая черта для широкого экрана. Перетащи её с Cmd вплотную левее первой черты",
+        ],
+        "extra_separator_title": [
+            "en": "Place the second divider",
+            "ru": "Поставь вторую черту",
+        ],
+        "extra_separator_text": [
+            "en": "This screen is too wide for one divider to push the icons off. MenuFold added a second divider. Hold Cmd and drag it right next to the left of the first divider (to the right of the icons you hide). Until then only part of the icons is hidden.",
+            "ru": "Экран слишком широкий: одной черты не хватает, чтобы вытолкнуть значки. MenuFold добавил вторую черту. Зажми Cmd и перетащи её вплотную левее первой черты (правее значков, которые прячешь). Пока она не на месте, значки прячутся не полностью.",
+        ],
         "wrong_order_title": [
             "en": "The divider is to the right of the arrow",
             "ru": "Черта стоит правее стрелки",
